@@ -46,7 +46,10 @@ header{background:var(--sign);color:var(--sign-ink);flex:none}
 .top{display:flex;align-items:center;gap:12px;padding:14px 16px 8px}
 .top h1{font-size:22px;font-weight:800;letter-spacing:.02em;margin:0;flex:1;text-transform:uppercase}
 .top button{background:transparent;color:var(--sign-ink);border:2px solid var(--sign-ink);border-radius:8px;font:600 14px var(--font);padding:7px 12px}
-.where{padding:0 16px 10px;font-size:13px;color:var(--sign-dim)}
+.whererow{display:flex;align-items:center;gap:10px;padding:0 16px 10px}
+.where{flex:1;min-width:0;font-size:13px;color:var(--sign-dim)}
+#uniq{flex:none;background:transparent;color:var(--sign-ink);border:2px solid rgba(255,255,255,.45);border-radius:999px;font:800 13px var(--font);padding:6px 12px}
+#uniq[aria-pressed="true"]{background:#ffc83d;border-color:#ffc83d;color:#1a1a1a}
 .tabs{display:flex;gap:8px;overflow-x:auto;padding:4px 16px 14px;scrollbar-width:none}
 .tabs::-webkit-scrollbar{display:none}
 .tabs button{flex:none;background:transparent;color:var(--sign-ink);border:2px solid rgba(255,255,255,.45);border-radius:8px;font:800 15px var(--font);text-transform:uppercase;letter-spacing:.04em;padding:9px 14px}
@@ -87,7 +90,10 @@ footer a{color:inherit}
     <h1>Next Exit</h1>
     <button id="relocate" type="button">Update location</button>
   </div>
-  <div class="where" id="where">Finding your location…</div>
+  <div class="whererow">
+    <div class="where" id="where">Finding your location…</div>
+    <button id="uniq" type="button" aria-pressed="false">Unique only</button>
+  </div>
   <div class="tabs" id="tabs" role="tablist"></div>
 </header>
 <main>
@@ -121,6 +127,7 @@ var CATS = [
 var here = null;          // {lat, lon, label}
 var current = CATS[0];
 var cache = {};           // category id -> {items, radius, capped}
+var uniq = false;         // "Unique only" toggle: hide chains and franchises
 var ticket = 0;           // ignores answers from searches the user has moved on from
 
 var $ = function(id){ return document.getElementById(id); };
@@ -202,6 +209,45 @@ function noLocation(why){
 }
 $("relocate").addEventListener("click", locate);
 
+/* ---------- chains ---------- */
+// Well-known US chains. A place is also treated as a chain when the map data carries a brand tag
+// or when the same name shows up more than once in the results.
+var CHAIN_NAMES = ("McDonald's|Burger King|Wendy's|Taco Bell|KFC|Kentucky Fried Chicken|Subway|Pizza Hut|Domino's|Papa John's|Papa Johns|Little Caesars|Chick-fil-A|Popeyes|Arby's|Sonic|Dairy Queen|DQ|Jack in the Box|Hardee's|Carl's Jr|Whataburger|Culver's|Five Guys|In-N-Out|Shake Shack|Chipotle|Qdoba|Moe's Southwest Grill|Panera|Jimmy John's|Jersey Mike's|Firehouse Subs|Panda Express|Wingstop|Buffalo Wild Wings|Zaxby's|Raising Cane's|Bojangles|Church's|El Pollo Loco|Del Taco|Taco John's|Taco Bueno|Taco Cabana|White Castle|Steak 'n Shake|Steak n Shake|Freddy's|Checkers|Rally's|Krystal|Long John Silver's|Captain D's|A&W|Applebee's|Chili's|TGI Fridays|Olive Garden|Red Lobster|Outback Steakhouse|Texas Roadhouse|LongHorn Steakhouse|Cracker Barrel|Denny's|IHOP|Waffle House|Perkins|Bob Evans|Golden Corral|Red Robin|Ruby Tuesday|Cheddar's|The Cheesecake Factory|Cheesecake Factory|BJ's|Hooters|Twin Peaks|Noodles & Company|Potbelly|Schlotzsky's|Which Wich|Quiznos|Blimpie|Jason's Deli|McAlister's|Einstein Bros|Bruegger's|Auntie Anne's|Cinnabon|Krispy Kreme|Dunkin|Dunkin' Donuts|Starbucks|Tim Hortons|Caribou Coffee|Scooter's Coffee|Dutch Bros|Biggby|Peet's|7 Brew|Baskin-Robbins|Cold Stone|Marco's Pizza|Papa Murphy's|Godfather's|Hungry Howie's|Round Table Pizza|Cicis|Cici's|Sbarro|MOD Pizza|Blaze Pizza|Jet's Pizza|Smoothie King|Jamba|Tropical Smoothie|Wienerschnitzel|Slim Chickens|Cook Out|Smashburger|The Habit|Portillo's|Runza|Braum's|Pizza Ranch|Famous Dave's|Dickey's|Chuck E. Cheese|Dave & Buster's|Benihana|P.F. Chang's|PF Changs|Carrabba's|Bonefish Grill|Maggiano's|Bahama Breeze|Yard House|First Watch|Village Inn|Huddle House|Shoney's|Sizzler|Ponderosa|Logan's Roadhouse|O'Charley's|54th Street|Fazoli's|Captain Ds|Charleys|Charleys Cheesesteaks|Penn Station|Jack's|Back Yard Burgers|Mr. Hero|Wing Street|Golden Chick|Pollo Tropical|Rubio's|Baja Fresh|On The Border|Chuy's|Torchy's Tacos|Fuzzy's Taco Shop|Cava|Sweetgreen|Pret A Manger|Au Bon Pain|Corner Bakery|Newk's|Zoup|Saladworks|Insomnia Cookies|Crumbl|Nothing Bundt Cakes|Rita's|Menchie's|Yogurtland|Pinkberry|Orange Julius|Wetzel's Pretzels|Pretzelmaker|Great American Cookies|Marble Slab|Bahama Buck's|Andy's Frozen Custard|Freddy's Frozen Custard|" +
+"Holiday Inn|Hampton Inn|Hampton|Marriott|Courtyard|Fairfield Inn|Fairfield|Residence Inn|SpringHill Suites|TownePlace Suites|Hilton|Hilton Garden Inn|Homewood Suites|Home2 Suites|DoubleTree|Embassy Suites|Hyatt|Hyatt Place|Hyatt House|Best Western|Comfort Inn|Comfort Suites|Quality Inn|Sleep Inn|Econo Lodge|Rodeway Inn|Days Inn|Super 8|Motel 6|Red Roof|Red Roof Inn|La Quinta|Ramada|Wyndham|Baymont|Microtel|Travelodge|Howard Johnson|Candlewood Suites|Staybridge Suites|Extended Stay America|Drury|Sheraton|Westin|Four Points|Aloft|Radisson|Country Inn & Suites|AmericInn|Tru by Hilton|WoodSpring Suites|Studio 6|Knights Inn|Clarion|MainStay Suites|Crowne Plaza|avid|Americas Best Value Inn|America's Best Value Inn|Budget Inn|Budgetel|Wingate|Hawthorn Suites|Cambria|Element|AC Hotel|Renaissance|JW Marriott|Ritz-Carlton|W Hotel|Kimpton|InTown Suites|My Place|Cobblestone|GrandStay|Boarders Inn|OYO|" +
+"Shell|BP|Exxon|Mobil|ExxonMobil|Chevron|Texaco|Citgo|Sunoco|76|Conoco|Phillips 66|Sinclair|Cenex|Marathon|Speedway|Valero|Circle K|7-Eleven|Casey's|Kwik Trip|Kwik Star|Kum & Go|QuikTrip|QT|Buc-ee's|Maverik|Love's|Pilot|Flying J|Pilot Flying J|TA|TravelCenters of America|Petro|Sheetz|Wawa|RaceTrac|RaceWay|Murphy USA|Murphy Express|Holiday|Thorntons|GetGo|Stripes|Kangaroo|Cumberland Farms|Royal Farms|Fastrac|Minit Mart|Road Ranger|Sapp Bros|Kwik Shop|Loaf 'N Jug|Kroger Fuel|Costco Gasoline|Sam's Club Fuel|Walmart Fuel|ARCO|ampm|Gulf|Shamrock|Diamond Shamrock|Hess|Mapco|Git 'n Go|Yesway|Allsup's|Alon|Fina|Clark|Mirabito|Jacksons|Fuel City|" +
+"Walmart|Walmart Supercenter|Walmart Neighborhood Market|Target|Costco|Sam's Club|Kroger|Aldi|Meijer|Publix|Safeway|Albertsons|H-E-B|HEB|Whole Foods|Trader Joe's|Hy-Vee|Fareway|Schnucks|Dierbergs|Jewel-Osco|Mariano's|Pick 'n Save|Festival Foods|Cub|Cub Foods|Food Lion|Winn-Dixie|Piggly Wiggly|Save A Lot|Save-A-Lot|Price Chopper|Giant|Giant Eagle|Stop & Shop|ShopRite|Wegmans|Harris Teeter|Ingles|Brookshire's|Sprouts|Fresh Thyme|Natural Grocers|WinCo|Food 4 Less|Ralphs|Vons|Fred Meyer|Smith's|King Soopers|Dillons|Fry's|Baker's|Lidl|Dollar General|Family Dollar|Dollar Tree|Five Below|Big Lots|Menards|IGA|County Market|Hometown IGA|" +
+"Walgreens|CVS|CVS Pharmacy|Rite Aid|Walmart Pharmacy|Kroger Pharmacy|Hy-Vee Pharmacy|Costco Pharmacy|Sam's Club Pharmacy|Target Pharmacy|Medicine Shoppe|Health Mart|Good Neighbor Pharmacy|Duane Reade|" +
+"Chase|Bank of America|Wells Fargo|U.S. Bank|US Bank|PNC|PNC Bank|Citibank|Citi|Regions|Regions Bank|Truist|Capital One|TD Bank|Fifth Third|Fifth Third Bank|BMO|BMO Harris|Huntington|KeyBank|Citizens|Citizens Bank|M&T Bank|First Horizon|Santander|Comerica|Associated Bank|Old National|Commerce Bank|Arvest|BOK|First National Bank|Navy Federal|Allpoint|MoneyPass|Cardtronics|Bitcoin Depot|CoinFlip|Bitcoin ATM|Coinme|" +
+"AutoZone|O'Reilly|O'Reilly Auto Parts|Advance Auto Parts|NAPA|NAPA Auto Parts|Jiffy Lube|Valvoline|Valvoline Instant Oil Change|Midas|Meineke|Firestone|Firestone Complete Auto Care|Goodyear|Pep Boys|Discount Tire|Les Schwab|Big O Tires|Tires Plus|Take 5|Take 5 Oil Change|Christian Brothers Automotive|Monro|Mavis|Tire Kingdom|NTB|Safelite|Maaco|AAMCO|Grease Monkey|Tuffy|Car-X|Precision Tune|Caliber Collision|Gerber Collision|Express Oil Change|Oil Can Henry's|Belle Tire|Tire Discounters|Walmart Auto Care Center|Sears Auto Center|" +
+"Tesla Supercharger|Tesla|Tesla Destination Charger|ChargePoint|Electrify America|EVgo|Blink|Shell Recharge|EV Connect|Volta|Francis Energy|Rivian Adventure Network|bp pulse|Red E|FLO|SemaConnect").split("|");
+function norm(s){
+  return String(s).toLowerCase().replace(/&/g, " and ").replace(/['’.]/g, "").replace(/[#№]\s*\d+/g, " ").replace(/[^a-z0-9]+/g, " ").replace(/\b(store|no)\s*\d+$/, "").trim();
+}
+var CHAIN_SET = {};
+CHAIN_NAMES.forEach(function(n){ CHAIN_SET[norm(n)] = 1; });
+// Everyday words that are also chain names. These count only when they are the whole name,
+// so "Giant Burger Barn" or "Jack's Bar" stays in the unique list.
+var EXACT_ONLY = {};
+"giant|jacks|target|holiday|chase|citi|citizens|pilot|petro|ta|cub|clark|gulf|hess|element|avid|hampton|fairfield|courtyard|sonic|checkers|krystal|renaissance|blink|tesla|regions|perkins|marathon|clarion|76|qt|dq|bp|smiths|bakers|frys|cava|flo|volta|ponderosa|shell|mobil|sinclair|speedway|midas|firestone|goodyear|napa|fina|alon|gerber|caliber|monro|commerce bank|first national bank".split("|").forEach(function(n){ EXACT_ONLY[n] = 1; });
+// ...unless the next word is one of these, which marks an ordinary branch of the chain.
+var BRANCH_WORDS = {};
+"gas|gasoline|fuel|station|stationstore|stationstores|food|mart|store|express|supercenter|market|marketplace|pharmacy|bank|atm|inn|hotel|suites|by|drive|travel|restaurant|grocery|auto|tire|tires|oil|select|and|neighborhood|garden|place|house|regency|plaza|center|centre|service|car|convenience|fuels|supercharger|destination|pulse|recharge|wholesale|foods|eagle|complete|instant|collision".split("|").forEach(function(n){ BRANCH_WORDS[n] = 1; });
+// True when the name is a known chain, alone or followed by more words ("Shell Food Mart", "Hampton Inn & Suites Downtown").
+function knownChain(name){
+  var w = norm(name).split(" ");
+  for(var i = Math.min(w.length, 5); i >= 1; i--){
+    var head = w.slice(0, i).join(" ");
+    if(CHAIN_SET[head] && (i === w.length || !EXACT_ONLY[head] || BRANCH_WORDS[w[i]])) return true;
+  }
+  return false;
+}
+// The places to show when "Unique only" is on: named, not a known or tagged chain, and not repeated in the results.
+function uniqueOnly(items){
+  var count = {};
+  items.forEach(function(p){ if(p.named){ var k = norm(p.name); count[k] = (count[k] || 0) + 1; } });
+  return items.filter(function(p){ return p.named && !p.chain && count[norm(p.name)] < 2; });
+}
+
 /* ---------- search ---------- */
 function placesUrl(cat, offset){
   var c = here.lon + "," + here.lat;               // Geoapify wants longitude first
@@ -237,7 +283,9 @@ function tidy(cat, features){
     if(d > MAX_MI + 0.5) return;
     var street = [p.housenumber, p.street].filter(Boolean).join(" ");
     var addr = [street, p.city].filter(Boolean).join(", ");
-    items.push({name:p.name || cat.label, named:!!p.name, city:p.city || "", addr:addr,
+    var raw = (p.datasource && p.datasource.raw) || {};
+    var chain = !!(p.brand || raw.brand || raw["brand:wikidata"] || raw["brand:wikipedia"]) || (!!p.name && knownChain(p.name));
+    items.push({name:p.name || cat.label, named:!!p.name, chain:chain, city:p.city || "", addr:addr,
                 lat:lat, lon:lon, d:d, dir:compass(here.lat, here.lon, lat, lon)});
   });
   return items;
@@ -278,9 +326,14 @@ function reviewLinks(p){
 function draw(cat){
   var c = cache[cat.id];
   var far = c.items.length ? c.items[c.items.length - 1].d : 0;
-  var h = '<div class="status"><span>' + (c.done ? c.items.length + ' within ' + MAX_MI + ' mi' : 'Nearest ' + c.items.length + ', out to ' + fmtMi(far) + ' mi') + ', closest first</span></div>';
+  var list = uniq ? uniqueOnly(c.items) : c.items;
+  var scope = c.done ? 'within ' + MAX_MI + ' mi' : 'out to ' + fmtMi(far) + ' mi';
+  var h = '<div class="status"><span>' + (uniq
+      ? list.length + ' unique ' + scope + ', closest first. Hiding ' + (c.items.length - list.length) + ' chains and repeats.'
+      : (c.done ? c.items.length + ' ' + scope : 'Nearest ' + c.items.length + ', ' + scope) + ', closest first') + '</span></div>';
+  if(c.items.length && !list.length) h += '<div class="panel"><p>Every ' + esc(cat.label.toLowerCase()) + ' place found so far is a chain.' + (c.done ? '' : ' Try loading more below.') + '</p></div>';
   if(!c.items.length) h += '<div class="panel"><p>Nothing found for ' + esc(cat.label.toLowerCase()) + ' within ' + MAX_MI + ' miles.</p></div>';
-  h += '<ul>' + c.items.map(function(p){
+  h += '<ul>' + list.map(function(p){
     var url = "https://www.google.com/maps/dir/?api=1&destination=" + p.lat + "," + p.lon;
     return '<li><a class="row" href="' + url + '" target="_blank" rel="noopener">' +
       '<div class="info"><div class="name">' + esc(p.name) + '</div>' + (p.addr ? '<div class="sub">' + esc(p.addr) + '</div>' : '') + '</div>' +
@@ -297,11 +350,24 @@ function show(){
   else search(current, false);
 }
 
+/* ---------- unique toggle ---------- */
+function setUniq(on){
+  uniq = on;
+  $("uniq").setAttribute("aria-pressed", String(on));
+  $("uniq").textContent = on ? "Unique only: on" : "Unique only";
+  try{ localStorage.setItem("nx-uniq", on ? "1" : "0"); }catch(_){}
+}
+$("uniq").addEventListener("click", function(){
+  setUniq(!uniq);
+  if(here && cache[current.id]) draw(current);
+});
+
 /* ---------- start ---------- */
 try{
   var saved = localStorage.getItem("nx-tab");
   CATS.forEach(function(c){ if(c.id === saved) current = c; });
 }catch(_){}
+try{ if(localStorage.getItem("nx-uniq") === "1") setUniq(true); }catch(_){}
 drawTabs();
 locate();
 </script>
