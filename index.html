@@ -101,9 +101,13 @@ var MAX_MI = 50;
 var STAGES = [1, 4, 15, 50];     // search rings in miles, widened until the list is long enough
 var ENOUGH = 30;                 // stop widening once this many places are found
 var CAP = 800;                   // most places requested per search
+var WAIT_MS = 25000;             // longest wait for any one server
+var HEDGE_MS = 5000;             // after this long with no answer, also ask the next server
 var ENDPOINTS = [
   "https://overpass-api.de/api/interpreter",
-  "https://overpass.kumi.systems/api/interpreter"
+  "https://overpass.kumi.systems/api/interpreter",
+  "https://overpass.private.coffee/api/interpreter",
+  "https://maps.mail.ru/osm/tools/overpass/api/interpreter"
 ];
 var CATS = [
   {id:"food",    label:"Food",     f:['["amenity"~"^(restaurant|fast_food|food_court|cafe)$"]']},
@@ -208,20 +212,43 @@ function query(cat, mi){
   var m = Math.round(mi * 1609.344);
   var around = "(around:" + m + "," + here.lat + "," + here.lon + ");";
   var body = cat.f.map(function(f){ return "nwr" + f + around; }).join("");
-  return "[out:json][timeout:40];(" + body + ");out center tags " + CAP + ";";
+  return "[out:json][timeout:20];(" + body + ");out center tags " + CAP + ";";
 }
-function ask(q, i){
-  i = i || 0;
-  return fetch(ENDPOINTS[i], {
+// One request to one server, given up on after `ms` so a silent server cannot hang the app.
+function askOne(url, q, ms){
+  var ctl = new AbortController();
+  var timer = setTimeout(function(){ ctl.abort(); }, ms);
+  return fetch(url, {
     method:"POST",
     headers:{"Content-Type":"application/x-www-form-urlencoded"},
-    body:"data=" + encodeURIComponent(q)
+    body:"data=" + encodeURIComponent(q),
+    signal:ctl.signal
   }).then(function(r){
     if(!r.ok) throw new Error("HTTP " + r.status);
     return r.json();
-  }).catch(function(e){
-    if(i + 1 < ENDPOINTS.length) return ask(q, i + 1);
-    throw e;
+  }).then(function(j){
+    clearTimeout(timer);
+    if(!j || !j.elements) throw new Error("bad answer");
+    return j;
+  }, function(e){ clearTimeout(timer); throw e; });
+}
+// Ask the first server; if it has not answered in a few seconds, ask the next one too and take whichever answers first.
+function ask(q){
+  return new Promise(function(resolve, reject){
+    var done = false, started = 0, failed = 0;
+    function start(){
+      if(done || started >= ENDPOINTS.length) return;
+      var i = started++;
+      askOne(ENDPOINTS[i], q, WAIT_MS).then(function(j){
+        if(!done){ done = true; resolve(j); }
+      }, function(){
+        failed++;
+        if(failed >= ENDPOINTS.length){ if(!done){ done = true; reject(new Error("no server answered")); } }
+        else start();
+      });
+      setTimeout(function(){ if(!done && started === i + 1) start(); }, HEDGE_MS);
+    }
+    start();
   });
 }
 function tidy(cat, elements){
@@ -251,6 +278,10 @@ function search(cat, startStage){
   var step = function(s){
     var mi = STAGES[s];
     $("out").innerHTML = '<div class="status"><span class="spin"></span>Searching within ' + mi + ' mi for ' + esc(cat.label.toLowerCase()) + '…</div>';
+    setTimeout(function(){
+      var st = $("out").querySelector(".status");
+      if(my === ticket && st && st.querySelector(".spin")) !st.querySelector(".slow") && st.insertAdjacentHTML("beforeend", "<span class=\"slow\">The map server is slow, trying backups…</span>");
+    }, HEDGE_MS + 500);
     return ask(query(cat, mi)).then(function(j){
       if(my !== ticket) return;
       var raw = j.elements || [];
