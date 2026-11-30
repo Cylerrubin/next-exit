@@ -92,36 +92,30 @@ footer a{color:inherit}
 </header>
 <main>
   <div id="out"></div>
-  <footer>Places from <a href="https://www.openstreetmap.org/copyright">OpenStreetMap</a> contributors. Distances are straight-line.</footer>
+  <footer>Powered by <a href="https://www.geoapify.com/">Geoapify</a>. Places from <a href="https://www.openstreetmap.org/copyright">OpenStreetMap</a> contributors. Distances are straight-line.</footer>
 </main>
 
 <script>
 "use strict";
 var MAX_MI = 50;
-var STAGES = [1, 4, 15, 50];     // search rings in miles, widened until the list is long enough
-var ENOUGH = 30;                 // stop widening once this many places are found
-var CAP = 800;                   // most places requested per search
-var WAIT_MS = 25000;             // longest wait for any one server
-var HEDGE_MS = 5000;             // after this long with no answer, also ask the next server
-var ENDPOINTS = [
-  "https://overpass-api.de/api/interpreter",
-  "https://overpass.kumi.systems/api/interpreter",
-  "https://overpass.private.coffee/api/interpreter",
-  "https://maps.mail.ru/osm/tools/overpass/api/interpreter"
-];
+var RADIUS_M = Math.round(MAX_MI * 1609.344);
+var PAGE = 100;                  // places fetched per request, nearest first
+var WAIT_MS = 25000;             // longest wait for the server
+var API = "https://api.geoapify.com";
+var KEY = "8014941c2b5946c280ac9ba2b0dcf78e";   // Geoapify free-plan key (no billing attached)
 var CATS = [
-  {id:"food",    label:"Food",     f:['["amenity"~"^(restaurant|fast_food|food_court|cafe)$"]']},
-  {id:"bar",     label:"Bar",      f:['["amenity"~"^(bar|pub|biergarten|nightclub)$"]']},
-  {id:"hotel",   label:"Hotel",    f:['["tourism"~"^(hotel|motel|guest_house|hostel)$"]']},
-  {id:"gas",     label:"Gas",      f:['["amenity"="fuel"]']},
-  {id:"coffee",  label:"Coffee",   f:['["amenity"="cafe"]','["cuisine"~"coffee"]']},
-  {id:"grocery", label:"Grocery",  f:['["shop"~"^(supermarket|convenience|grocery)$"]']},
-  {id:"pharmacy",label:"Pharmacy", f:['["amenity"="pharmacy"]']},
-  {id:"atm",     label:"ATM",      f:['["amenity"~"^(atm|bank)$"]']},
-  {id:"hospital",label:"Hospital", f:['["amenity"~"^(hospital|clinic)$"]']},
-  {id:"ev",      label:"EV charge",f:['["amenity"="charging_station"]']},
-  {id:"rest",    label:"Rest stop",f:['["highway"~"^(rest_area|services)$"]']},
-  {id:"repair",  label:"Auto repair",f:['["shop"~"^(car_repair|tyres)$"]']}
+  {id:"food",    label:"Food",     c:"catering.restaurant,catering.fast_food,catering.cafe"},
+  {id:"bar",     label:"Bar",      c:"catering.bar,catering.pub,adult.nightclub"},
+  {id:"hotel",   label:"Hotel",    c:"accommodation.hotel,accommodation.motel,accommodation.guest_house,accommodation.hostel"},
+  {id:"gas",     label:"Gas",      c:"service.vehicle.fuel"},
+  {id:"coffee",  label:"Coffee",   c:"catering.cafe"},
+  {id:"grocery", label:"Grocery",  c:"commercial.supermarket,commercial.convenience"},
+  {id:"pharmacy",label:"Pharmacy", c:"healthcare.pharmacy"},
+  {id:"atm",     label:"ATM",      c:"service.financial.atm,service.financial.bank"},
+  {id:"hospital",label:"Hospital", c:"healthcare.hospital,healthcare.clinic_or_praxis"},
+  {id:"ev",      label:"EV charge",c:"service.vehicle.charging_station"},
+  {id:"restroom",label:"Restroom", c:"amenity.toilet"},
+  {id:"repair",  label:"Auto repair",c:"service.vehicle.repair"}
 ];
 
 var here = null;          // {lat, lon, label}
@@ -196,11 +190,12 @@ function noLocation(why){
     e.preventDefault();
     var q = $("place").value.trim(); if(!q) return;
     $("out").insertAdjacentHTML("afterbegin", '<div class="status"><span class="spin"></span>Looking up '+esc(q)+'…</div>');
-    fetch("https://nominatim.openstreetmap.org/search?format=json&limit=1&q=" + encodeURIComponent(q))
+    fetch(API + "/v1/geocode/search?text=" + encodeURIComponent(q) + "&limit=1&lang=en&apiKey=" + KEY)
       .then(function(r){ return r.json(); })
       .then(function(j){
-        if(!j.length) throw new Error("none");
-        setHere(parseFloat(j[0].lat), parseFloat(j[0].lon), j[0].display_name.split(",").slice(0,2).join(","));
+        var p = j.features && j.features[0] && j.features[0].properties;
+        if(!p) throw new Error("none");
+        setHere(Number(p.lat), Number(p.lon), p.formatted || q);
       })
       .catch(function(){ noLocation('No match for "'+q+'". Check the spelling or try a ZIP code.'); });
   });
@@ -208,93 +203,67 @@ function noLocation(why){
 $("relocate").addEventListener("click", locate);
 
 /* ---------- search ---------- */
-function query(cat, mi){
-  var m = Math.round(mi * 1609.344);
-  var around = "(around:" + m + "," + here.lat + "," + here.lon + ");";
-  var body = cat.f.map(function(f){ return "nwr" + f + around; }).join("");
-  return "[out:json][timeout:20];(" + body + ");out center tags " + CAP + ";";
+function placesUrl(cat, offset){
+  var c = here.lon + "," + here.lat;               // Geoapify wants longitude first
+  return API + "/v2/places?categories=" + cat.c +
+    "&filter=circle:" + c + "," + RADIUS_M +
+    "&bias=proximity:" + c +
+    "&limit=" + PAGE + "&offset=" + offset + "&lang=en&apiKey=" + KEY;
 }
-// One request to one server, given up on after `ms` so a silent server cannot hang the app.
-function askOne(url, q, ms){
+// One request, given up on after WAIT_MS so a silent server cannot hang the app.
+function ask(url){
   var ctl = new AbortController();
-  var timer = setTimeout(function(){ ctl.abort(); }, ms);
-  return fetch(url, {
-    method:"POST",
-    headers:{"Content-Type":"application/x-www-form-urlencoded"},
-    body:"data=" + encodeURIComponent(q),
-    signal:ctl.signal
-  }).then(function(r){
-    if(!r.ok) throw new Error("HTTP " + r.status);
-    return r.json();
-  }).then(function(j){
+  var timer = setTimeout(function(){ ctl.abort(); }, WAIT_MS);
+  return fetch(url, {signal:ctl.signal}).then(function(r){
+    return r.json().catch(function(){ return {}; }).then(function(j){
+      clearTimeout(timer);
+      if(!r.ok) throw new Error(j.message || ("the server answered with error " + r.status));
+      return j;
+    });
+  }, function(e){
     clearTimeout(timer);
-    if(!j || !j.elements) throw new Error("bad answer");
-    return j;
-  }, function(e){ clearTimeout(timer); throw e; });
-}
-// Ask the first server; if it has not answered in a few seconds, ask the next one too and take whichever answers first.
-function ask(q){
-  return new Promise(function(resolve, reject){
-    var done = false, started = 0, failed = 0;
-    function start(){
-      if(done || started >= ENDPOINTS.length) return;
-      var i = started++;
-      askOne(ENDPOINTS[i], q, WAIT_MS).then(function(j){
-        if(!done){ done = true; resolve(j); }
-      }, function(){
-        failed++;
-        if(failed >= ENDPOINTS.length){ if(!done){ done = true; reject(new Error("no server answered")); } }
-        else start();
-      });
-      setTimeout(function(){ if(!done && started === i + 1) start(); }, HEDGE_MS);
-    }
-    start();
+    throw new Error(e && e.name === "AbortError" ? "the server took longer than " + (WAIT_MS/1000) + " seconds" : "the phone could not reach the server");
   });
 }
-function tidy(cat, elements){
-  var seen = {};
+function tidy(cat, features){
   var items = [];
-  elements.forEach(function(el){
-    var t = el.tags || {};
-    var lat = el.lat != null ? el.lat : el.center && el.center.lat;
-    var lon = el.lon != null ? el.lon : el.center && el.center.lon;
-    if(lat == null) return;
+  features.forEach(function(f){
+    var p = f.properties || {};
+    var g = f.geometry && f.geometry.coordinates;
+    var lat = Number(p.lat != null ? p.lat : g && g[1]);
+    var lon = Number(p.lon != null ? p.lon : g && g[0]);
+    if(!isFinite(lat) || !isFinite(lon)) return;
     var d = miles(here.lat, here.lon, lat, lon);
-    if(d > MAX_MI) return;
-    var named = !!(t.name || t.brand || t.operator);
-    var name = t.name || t.brand || t.operator || cat.label;
-    var key = name.toLowerCase() + "|" + lat.toFixed(3) + "|" + lon.toFixed(3);
-    if(seen[key]) return; seen[key] = 1;
-    var street = [t["addr:housenumber"], t["addr:street"]].filter(Boolean).join(" ");
-    var addr = [street, t["addr:city"]].filter(Boolean).join(", ");
-    var kind = (t.cuisine || t.amenity || t.tourism || t.shop || t.highway || "").split(";")[0].replace(/_/g, " ");
-    items.push({name:name, named:named, city:t["addr:city"] || "", addr:addr, kind:kind, lat:lat, lon:lon, d:d, dir:compass(here.lat, here.lon, lat, lon)});
+    if(d > MAX_MI + 0.5) return;
+    var street = [p.housenumber, p.street].filter(Boolean).join(" ");
+    var addr = [street, p.city].filter(Boolean).join(", ");
+    items.push({name:p.name || cat.label, named:!!p.name, city:p.city || "", addr:addr,
+                lat:lat, lon:lon, d:d, dir:compass(here.lat, here.lon, lat, lon)});
   });
-  items.sort(function(a, b){ return a.d - b.d; });
   return items;
 }
-function search(cat, startStage){
+function search(cat, more){
   var my = ++ticket;
-  var step = function(s){
-    var mi = STAGES[s];
-    $("out").innerHTML = '<div class="status"><span class="spin"></span>Searching within ' + mi + ' mi for ' + esc(cat.label.toLowerCase()) + '…</div>';
-    setTimeout(function(){
-      var st = $("out").querySelector(".status");
-      if(my === ticket && st && st.querySelector(".spin")) !st.querySelector(".slow") && st.insertAdjacentHTML("beforeend", "<span class=\"slow\">The map server is slow, trying backups…</span>");
-    }, HEDGE_MS + 500);
-    return ask(query(cat, mi)).then(function(j){
-      if(my !== ticket) return;
-      var raw = j.elements || [];
-      var items = tidy(cat, raw);
-      if(items.length < ENOUGH && s + 1 < STAGES.length) return step(s + 1);
-      cache[cat.id] = {items:items, stage:s, capped:raw.length >= CAP};
-      draw(cat);
-    });
-  };
-  step(startStage).catch(function(){
+  var old = more ? cache[cat.id] : null;
+  var offset = old ? old.offset : 0;
+  var btn = $("more");
+  if(old && btn){ btn.disabled = true; btn.textContent = "Loading…"; }
+  else $("out").innerHTML = '<div class="status"><span class="spin"></span>Finding the nearest ' + esc(cat.label.toLowerCase()) + ' within ' + MAX_MI + ' mi…</div>';
+  ask(placesUrl(cat, offset)).then(function(j){
     if(my !== ticket) return;
-    $("out").innerHTML = '<div class="panel"><p><b>The search did not go through.</b></p><p>Check your signal. The free map server also gets busy, so a second try often works.</p><button class="big" type="button" id="again">Try again</button></div>';
-    $("again").addEventListener("click", function(){ search(cat, startStage); });
+    var feats = j.features || [];
+    var seen = {}, items = [];
+    (old ? old.items : []).concat(tidy(cat, feats)).forEach(function(p){
+      var k = p.name.toLowerCase() + "|" + p.lat.toFixed(4) + "|" + p.lon.toFixed(4);
+      if(!seen[k]){ seen[k] = 1; items.push(p); }
+    });
+    items.sort(function(a, b){ return a.d - b.d; });
+    cache[cat.id] = {items:items, offset:offset + feats.length, done:feats.length < PAGE};
+    draw(cat);
+  }).catch(function(e){
+    if(my !== ticket) return;
+    $("out").innerHTML = '<div class="panel"><p><b>The search did not go through.</b></p><p>What happened: ' + esc(e.message) + '.</p><button class="big" type="button" id="again">Try again</button></div>';
+    $("again").addEventListener("click", function(){ search(cat, more); });
   });
 }
 // Review buttons open the business in Google Maps or Yelp. No keys or accounts involved.
@@ -307,27 +276,25 @@ function reviewLinks(p){
          '<a href="' + esc(y) + '" target="_blank" rel="noopener">Reviews on Yelp</a></div>';
 }
 function draw(cat){
-  var c = cache[cat.id], mi = STAGES[c.stage];
-  var h = '<div class="status"><span>' + c.items.length + ' within ' + mi + ' mi, nearest first</span>';
-  if(c.capped) h += '<span class="warn">Very busy area, so this list may skip some places.</span>';
-  h += '</div>';
+  var c = cache[cat.id];
+  var far = c.items.length ? c.items[c.items.length - 1].d : 0;
+  var h = '<div class="status"><span>' + (c.done ? c.items.length + ' within ' + MAX_MI + ' mi' : 'Nearest ' + c.items.length + ', out to ' + fmtMi(far) + ' mi') + ', closest first</span></div>';
   if(!c.items.length) h += '<div class="panel"><p>Nothing found for ' + esc(cat.label.toLowerCase()) + ' within ' + MAX_MI + ' miles.</p></div>';
   h += '<ul>' + c.items.map(function(p){
-    var sub = [p.kind && p.kind !== cat.label.toLowerCase() ? p.kind : "", p.addr].filter(Boolean).join(" · ");
     var url = "https://www.google.com/maps/dir/?api=1&destination=" + p.lat + "," + p.lon;
     return '<li><a class="row" href="' + url + '" target="_blank" rel="noopener">' +
-      '<div class="info"><div class="name">' + esc(p.name) + '</div>' + (sub ? '<div class="sub">' + esc(sub) + '</div>' : '') + '</div>' +
+      '<div class="info"><div class="name">' + esc(p.name) + '</div>' + (p.addr ? '<div class="sub">' + esc(p.addr) + '</div>' : '') + '</div>' +
       '<div class="dist"><b>' + fmtMi(p.d) + '</b><span>MI ' + p.dir + '</span></div></a>' + reviewLinks(p) + '</li>';
   }).join("") + '</ul>';
-  if(c.stage + 1 < STAGES.length) h += '<button class="more" type="button" id="more">Search out to ' + STAGES[c.stage + 1] + ' miles</button>';
+  if(!c.done) h += '<button class="more" type="button" id="more">Show ' + PAGE + ' more, farther out</button>';
   $("out").innerHTML = h;
   var m = $("more");
-  if(m) m.addEventListener("click", function(){ search(cat, c.stage + 1); });
+  if(m) m.addEventListener("click", function(){ search(cat, true); });
 }
 function show(){
   if(!here) return;
   if(cache[current.id]){ ticket++; draw(current); }
-  else search(current, 0);
+  else search(current, false);
 }
 
 /* ---------- start ---------- */
