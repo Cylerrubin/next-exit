@@ -1,0 +1,295 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<meta name="theme-color" content="#1f4e9c">
+<meta name="mobile-web-app-capable" content="yes">
+<title>Next Exit</title>
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+<link href="https://fonts.googleapis.com/css2?family=Overpass:wght@400;600;800&display=swap" rel="stylesheet">
+<style>
+/* Layout idea: a highway services sign. Blue sign header with scrolling tabs, plain list below, distance on the right like mileage on a guide sign. */
+:root{
+  --sign:#1f4e9c;        /* services-sign blue */
+  --sign-ink:#ffffff;
+  --sign-dim:#c9d8f2;
+  --bg:#f3f5f9;
+  --card:#ffffff;
+  --ink:#131a26;
+  --muted:#5b6678;
+  --line:#dde2ea;
+  --warn:#a14a00;
+  --font:"Overpass",system-ui,-apple-system,"Segoe UI",Roboto,sans-serif;
+  color-scheme:light;
+}
+@media (prefers-color-scheme:dark){
+  :root{
+    --sign:#173a75;
+    --sign-dim:#a9bde2;
+    --bg:#0d1118;
+    --card:#161c27;
+    --ink:#e9edf4;
+    --muted:#96a1b4;
+    --line:#252d3b;
+    --warn:#ffb163;
+    color-scheme:dark;
+  }
+}
+*{box-sizing:border-box}
+html,body{height:100%;margin:0}
+body{background:var(--bg);color:var(--ink);font-family:var(--font);font-size:16px;line-height:1.35;display:flex;flex-direction:column}
+header{background:var(--sign);color:var(--sign-ink);flex:none}
+.top{display:flex;align-items:center;gap:12px;padding:14px 16px 8px}
+.top h1{font-size:22px;font-weight:800;letter-spacing:.02em;margin:0;flex:1;text-transform:uppercase}
+.top button{background:transparent;color:var(--sign-ink);border:2px solid var(--sign-ink);border-radius:8px;font:600 14px var(--font);padding:7px 12px}
+.where{padding:0 16px 10px;font-size:13px;color:var(--sign-dim)}
+.tabs{display:flex;gap:8px;overflow-x:auto;padding:4px 16px 14px;scrollbar-width:none}
+.tabs::-webkit-scrollbar{display:none}
+.tabs button{flex:none;background:transparent;color:var(--sign-ink);border:2px solid rgba(255,255,255,.45);border-radius:8px;font:800 15px var(--font);text-transform:uppercase;letter-spacing:.04em;padding:9px 14px}
+.tabs button[aria-selected="true"]{background:var(--sign-ink);color:var(--sign);border-color:var(--sign-ink)}
+button{cursor:pointer}
+button:focus-visible,a:focus-visible,input:focus-visible{outline:3px solid #ffc83d;outline-offset:2px}
+main{flex:1;overflow-y:auto;padding:12px 16px 32px}
+.status{color:var(--muted);font-size:14px;padding:4px 2px 10px;display:flex;gap:8px;align-items:center;flex-wrap:wrap}
+.status .warn{color:var(--warn)}
+ul{list-style:none;margin:0;padding:0;display:flex;flex-direction:column;gap:8px}
+li a.row{display:flex;gap:12px;align-items:center;background:var(--card);border:1px solid var(--line);border-radius:10px;padding:12px 14px;color:inherit;text-decoration:none}
+.info{flex:1;min-width:0}
+.name{font-weight:600;font-size:17px;overflow-wrap:anywhere}
+.sub{color:var(--muted);font-size:14px;overflow-wrap:anywhere}
+.dist{flex:none;text-align:right;font-variant-numeric:tabular-nums}
+.dist b{display:block;font-size:20px;font-weight:800}
+.dist span{font-size:12px;color:var(--muted);letter-spacing:.06em}
+.more,.big{display:block;width:100%;margin-top:14px;background:var(--sign);color:var(--sign-ink);border:0;border-radius:10px;font:800 16px var(--font);padding:14px}
+.panel{background:var(--card);border:1px solid var(--line);border-radius:10px;padding:16px;margin-top:6px}
+.panel p{margin:0 0 12px}
+.panel form{display:flex;gap:8px;margin-top:12px}
+.panel input{flex:1;min-width:0;font:400 16px var(--font);padding:11px 12px;border:1px solid var(--line);border-radius:8px;background:var(--bg);color:var(--ink)}
+.panel form button{flex:none;background:var(--sign);color:var(--sign-ink);border:0;border-radius:8px;font:600 15px var(--font);padding:0 16px}
+.spin{width:16px;height:16px;border:3px solid var(--line);border-top-color:var(--sign);border-radius:50%;animation:s 0.8s linear infinite}
+@keyframes s{to{transform:rotate(360deg)}}
+@media (prefers-reduced-motion:reduce){.spin{animation:none}}
+footer{font-size:11px;color:var(--muted);text-align:center;padding:16px 0 0}
+footer a{color:inherit}
+</style>
+</head>
+<body>
+<header>
+  <div class="top">
+    <h1>Next Exit</h1>
+    <button id="relocate" type="button">Update location</button>
+  </div>
+  <div class="where" id="where">Finding your location…</div>
+  <div class="tabs" id="tabs" role="tablist"></div>
+</header>
+<main>
+  <div id="out"></div>
+  <footer>Places from <a href="https://www.openstreetmap.org/copyright">OpenStreetMap</a> contributors. Distances are straight-line.</footer>
+</main>
+
+<script>
+"use strict";
+var MAX_MI = 50;
+var STAGES = [1, 4, 15, 50];     // search rings in miles, widened until the list is long enough
+var ENOUGH = 30;                 // stop widening once this many places are found
+var CAP = 800;                   // most places requested per search
+var ENDPOINTS = [
+  "https://overpass-api.de/api/interpreter",
+  "https://overpass.kumi.systems/api/interpreter"
+];
+var CATS = [
+  {id:"food",    label:"Food",     f:['["amenity"~"^(restaurant|fast_food|food_court|cafe)$"]']},
+  {id:"bar",     label:"Bar",      f:['["amenity"~"^(bar|pub|biergarten|nightclub)$"]']},
+  {id:"hotel",   label:"Hotel",    f:['["tourism"~"^(hotel|motel|guest_house|hostel)$"]']},
+  {id:"gas",     label:"Gas",      f:['["amenity"="fuel"]']},
+  {id:"coffee",  label:"Coffee",   f:['["amenity"="cafe"]','["cuisine"~"coffee"]']},
+  {id:"grocery", label:"Grocery",  f:['["shop"~"^(supermarket|convenience|grocery)$"]']},
+  {id:"pharmacy",label:"Pharmacy", f:['["amenity"="pharmacy"]']},
+  {id:"atm",     label:"ATM",      f:['["amenity"~"^(atm|bank)$"]']},
+  {id:"hospital",label:"Hospital", f:['["amenity"~"^(hospital|clinic)$"]']},
+  {id:"ev",      label:"EV charge",f:['["amenity"="charging_station"]']},
+  {id:"rest",    label:"Rest stop",f:['["highway"~"^(rest_area|services)$"]']},
+  {id:"repair",  label:"Auto repair",f:['["shop"~"^(car_repair|tyres)$"]']}
+];
+
+var here = null;          // {lat, lon, label}
+var current = CATS[0];
+var cache = {};           // category id -> {items, radius, capped}
+var ticket = 0;           // ignores answers from searches the user has moved on from
+
+var $ = function(id){ return document.getElementById(id); };
+function esc(s){ return String(s).replace(/[&<>"']/g, function(c){ return {"&":"&amp;","<":"&lt;",">":"&gt;",'"':"&quot;","'":"&#39;"}[c]; }); }
+
+function miles(lat1, lon1, lat2, lon2){
+  var R = 3958.8, r = Math.PI/180;
+  var dLat = (lat2-lat1)*r, dLon = (lon2-lon1)*r;
+  var a = Math.sin(dLat/2)*Math.sin(dLat/2) + Math.cos(lat1*r)*Math.cos(lat2*r)*Math.sin(dLon/2)*Math.sin(dLon/2);
+  return 2*R*Math.asin(Math.sqrt(a));
+}
+function compass(lat1, lon1, lat2, lon2){
+  var r = Math.PI/180;
+  var y = Math.sin((lon2-lon1)*r)*Math.cos(lat2*r);
+  var x = Math.cos(lat1*r)*Math.sin(lat2*r) - Math.sin(lat1*r)*Math.cos(lat2*r)*Math.cos((lon2-lon1)*r);
+  var deg = (Math.atan2(y, x)/r + 360) % 360;
+  return ["N","NE","E","SE","S","SW","W","NW"][Math.round(deg/45) % 8];
+}
+function fmtMi(d){ return d < 10 ? d.toFixed(1) : String(Math.round(d)); }
+
+/* ---------- tabs ---------- */
+function drawTabs(){
+  $("tabs").innerHTML = CATS.map(function(c){
+    return '<button type="button" role="tab" data-id="'+c.id+'" aria-selected="'+(c===current)+'">'+esc(c.label)+'</button>';
+  }).join("");
+}
+$("tabs").addEventListener("click", function(e){
+  var b = e.target.closest("button"); if(!b) return;
+  current = CATS.filter(function(c){ return c.id === b.dataset.id; })[0];
+  try{ localStorage.setItem("nx-tab", current.id); }catch(_){}
+  drawTabs();
+  b = $("tabs").querySelector('[aria-selected="true"]');
+  if(b && b.scrollIntoView) b.scrollIntoView({inline:"center", block:"nearest"});
+  show();
+});
+
+/* ---------- location ---------- */
+function locate(){
+  ticket++;
+  $("where").textContent = "Finding your location…";
+  $("out").innerHTML = '<div class="status"><span class="spin"></span>Waiting for GPS…</div>';
+  if(!navigator.geolocation){ noLocation("This browser has no location support."); return; }
+  navigator.geolocation.getCurrentPosition(function(p){
+    setHere(p.coords.latitude, p.coords.longitude, "GPS, accurate to about " + Math.round(p.coords.accuracy * 3.281) + " ft");
+  }, function(err){
+    var why = err.code === 1 ? "Location permission was denied. Allow it in the browser's site settings, then tap Try GPS again."
+            : !window.isSecureContext ? "The browser only shares GPS with pages opened over https."
+            : "GPS did not answer in time. Step outside or check that Location is on.";
+    noLocation(why);
+  }, {enableHighAccuracy:true, timeout:20000, maximumAge:60000});
+}
+function setHere(lat, lon, label){
+  here = {lat:lat, lon:lon, label:label};
+  cache = {};
+  $("where").textContent = lat.toFixed(4) + ", " + lon.toFixed(4) + " · " + label;
+  show();
+}
+function noLocation(why){
+  $("where").textContent = "Location not set";
+  $("out").innerHTML =
+    '<div class="panel"><p><b>Could not get your location.</b></p><p>'+esc(why)+'</p>'+
+    '<button class="big" type="button" id="retry">Try GPS again</button>'+
+    '<form id="manual"><input id="place" type="text" placeholder="Or type a city or ZIP" autocomplete="postal-code" aria-label="City or ZIP">'+
+    '<button type="submit">Go</button></form></div>';
+  $("retry").addEventListener("click", locate);
+  $("manual").addEventListener("submit", function(e){
+    e.preventDefault();
+    var q = $("place").value.trim(); if(!q) return;
+    $("out").insertAdjacentHTML("afterbegin", '<div class="status"><span class="spin"></span>Looking up '+esc(q)+'…</div>');
+    fetch("https://nominatim.openstreetmap.org/search?format=json&limit=1&q=" + encodeURIComponent(q))
+      .then(function(r){ return r.json(); })
+      .then(function(j){
+        if(!j.length) throw new Error("none");
+        setHere(parseFloat(j[0].lat), parseFloat(j[0].lon), j[0].display_name.split(",").slice(0,2).join(","));
+      })
+      .catch(function(){ noLocation('No match for "'+q+'". Check the spelling or try a ZIP code.'); });
+  });
+}
+$("relocate").addEventListener("click", locate);
+
+/* ---------- search ---------- */
+function query(cat, mi){
+  var m = Math.round(mi * 1609.344);
+  var around = "(around:" + m + "," + here.lat + "," + here.lon + ");";
+  var body = cat.f.map(function(f){ return "nwr" + f + around; }).join("");
+  return "[out:json][timeout:40];(" + body + ");out center tags " + CAP + ";";
+}
+function ask(q, i){
+  i = i || 0;
+  return fetch(ENDPOINTS[i], {
+    method:"POST",
+    headers:{"Content-Type":"application/x-www-form-urlencoded"},
+    body:"data=" + encodeURIComponent(q)
+  }).then(function(r){
+    if(!r.ok) throw new Error("HTTP " + r.status);
+    return r.json();
+  }).catch(function(e){
+    if(i + 1 < ENDPOINTS.length) return ask(q, i + 1);
+    throw e;
+  });
+}
+function tidy(cat, elements){
+  var seen = {};
+  var items = [];
+  elements.forEach(function(el){
+    var t = el.tags || {};
+    var lat = el.lat != null ? el.lat : el.center && el.center.lat;
+    var lon = el.lon != null ? el.lon : el.center && el.center.lon;
+    if(lat == null) return;
+    var d = miles(here.lat, here.lon, lat, lon);
+    if(d > MAX_MI) return;
+    var name = t.name || t.brand || t.operator || cat.label;
+    var key = name.toLowerCase() + "|" + lat.toFixed(3) + "|" + lon.toFixed(3);
+    if(seen[key]) return; seen[key] = 1;
+    var street = [t["addr:housenumber"], t["addr:street"]].filter(Boolean).join(" ");
+    var addr = [street, t["addr:city"]].filter(Boolean).join(", ");
+    var kind = (t.cuisine || t.amenity || t.tourism || t.shop || t.highway || "").split(";")[0].replace(/_/g, " ");
+    items.push({name:name, addr:addr, kind:kind, lat:lat, lon:lon, d:d, dir:compass(here.lat, here.lon, lat, lon)});
+  });
+  items.sort(function(a, b){ return a.d - b.d; });
+  return items;
+}
+function search(cat, startStage){
+  var my = ++ticket;
+  var step = function(s){
+    var mi = STAGES[s];
+    $("out").innerHTML = '<div class="status"><span class="spin"></span>Searching within ' + mi + ' mi for ' + esc(cat.label.toLowerCase()) + '…</div>';
+    return ask(query(cat, mi)).then(function(j){
+      if(my !== ticket) return;
+      var raw = j.elements || [];
+      var items = tidy(cat, raw);
+      if(items.length < ENOUGH && s + 1 < STAGES.length) return step(s + 1);
+      cache[cat.id] = {items:items, stage:s, capped:raw.length >= CAP};
+      draw(cat);
+    });
+  };
+  step(startStage).catch(function(){
+    if(my !== ticket) return;
+    $("out").innerHTML = '<div class="panel"><p><b>The search did not go through.</b></p><p>Check your signal. The free map server also gets busy, so a second try often works.</p><button class="big" type="button" id="again">Try again</button></div>';
+    $("again").addEventListener("click", function(){ search(cat, startStage); });
+  });
+}
+function draw(cat){
+  var c = cache[cat.id], mi = STAGES[c.stage];
+  var h = '<div class="status"><span>' + c.items.length + ' within ' + mi + ' mi, nearest first</span>';
+  if(c.capped) h += '<span class="warn">Very busy area, so this list may skip some places.</span>';
+  h += '</div>';
+  if(!c.items.length) h += '<div class="panel"><p>Nothing found for ' + esc(cat.label.toLowerCase()) + ' within ' + MAX_MI + ' miles.</p></div>';
+  h += '<ul>' + c.items.map(function(p){
+    var sub = [p.kind && p.kind !== cat.label.toLowerCase() ? p.kind : "", p.addr].filter(Boolean).join(" · ");
+    var url = "https://www.google.com/maps/dir/?api=1&destination=" + p.lat + "," + p.lon;
+    return '<li><a class="row" href="' + url + '" target="_blank" rel="noopener">' +
+      '<div class="info"><div class="name">' + esc(p.name) + '</div>' + (sub ? '<div class="sub">' + esc(sub) + '</div>' : '') + '</div>' +
+      '<div class="dist"><b>' + fmtMi(p.d) + '</b><span>MI ' + p.dir + '</span></div></a></li>';
+  }).join("") + '</ul>';
+  if(c.stage + 1 < STAGES.length) h += '<button class="more" type="button" id="more">Search out to ' + STAGES[c.stage + 1] + ' miles</button>';
+  $("out").innerHTML = h;
+  var m = $("more");
+  if(m) m.addEventListener("click", function(){ search(cat, c.stage + 1); });
+}
+function show(){
+  if(!here) return;
+  if(cache[current.id]){ ticket++; draw(current); }
+  else search(current, 0);
+}
+
+/* ---------- start ---------- */
+try{
+  var saved = localStorage.getItem("nx-tab");
+  CATS.forEach(function(c){ if(c.id === saved) current = c; });
+}catch(_){}
+drawTabs();
+locate();
+</script>
+</body>
+</html>
