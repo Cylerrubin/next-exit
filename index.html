@@ -22,6 +22,7 @@
   --line:#dde2ea;
   --warn:#a14a00;
   --link:#1f4e9c;
+  --good:#1c6b3a;
   --font:"Overpass",system-ui,-apple-system,"Segoe UI",Roboto,sans-serif;
   color-scheme:light;
 }
@@ -36,6 +37,7 @@
     --line:#252d3b;
     --warn:#ffb163;
     --link:#9dbdf5;
+    --good:#7fd6a0;
     color-scheme:dark;
   }
 }
@@ -43,9 +45,18 @@
 html,body{height:100%;margin:0}
 body{background:var(--bg);color:var(--ink);font-family:var(--font);font-size:16px;line-height:1.35;display:flex;flex-direction:column}
 header{background:var(--sign);color:var(--sign-ink);flex:none}
-.top{display:flex;align-items:center;gap:12px;padding:14px 16px 8px}
+.top{display:flex;align-items:center;gap:8px;padding:14px 16px 8px}
 .top h1{font-size:22px;font-weight:800;letter-spacing:.02em;margin:0;flex:1;text-transform:uppercase}
 .top button{background:transparent;color:var(--sign-ink);border:2px solid var(--sign-ink);border-radius:8px;font:600 14px var(--font);padding:7px 12px}
+[hidden]{display:none !important}
+.top button{white-space:nowrap}
+.modes{display:flex;margin:0 16px 10px;border:2px solid rgba(255,255,255,.45);border-radius:10px;overflow:hidden}
+.modes button{flex:1;background:transparent;color:var(--sign-ink);border:0;border-left:2px solid rgba(255,255,255,.45);font:800 13px var(--font);padding:9px 4px}
+.modes button:first-child{border-left:0}
+.modes button[aria-selected="true"]{background:var(--sign-ink);color:var(--sign)}
+.tag{flex:none;font-size:12px;font-weight:600;border:1px solid var(--line);border-radius:999px;padding:4px 9px;color:var(--muted);white-space:nowrap}
+.tag.ok{color:var(--good);border-color:var(--good)}
+.panel a{color:var(--link)}
 .whererow{display:flex;align-items:center;gap:10px;padding:0 16px 10px}
 .where{flex:1;min-width:0;font-size:13px;color:var(--sign-dim)}
 #uniq{flex:none;background:transparent;color:var(--sign-ink);border:2px solid rgba(255,255,255,.45);border-radius:999px;font:800 13px var(--font);padding:6px 12px}
@@ -88,9 +99,11 @@ footer a{color:inherit}
 <header>
   <div class="top">
     <h1>Next Exit</h1>
-    <button id="relocate" type="button">Update location</button>
+    <button id="relocate" type="button">Use GPS</button>
+    <button id="city" type="button">Other city</button>
   </div>
-  <div class="whererow">
+  <div class="modes" id="modes" role="tablist"></div>
+  <div class="whererow" id="whererow">
     <div class="where" id="where">Finding your location…</div>
     <button id="uniq" type="button" aria-pressed="false">Unique only</button>
   </div>
@@ -98,7 +111,7 @@ footer a{color:inherit}
 </header>
 <main>
   <div id="out"></div>
-  <footer>Powered by <a href="https://www.geoapify.com/">Geoapify</a>. Places from <a href="https://www.openstreetmap.org/copyright">OpenStreetMap</a> contributors. Distances are straight-line.</footer>
+  <footer>Game giveaways from <a href="https://www.gamerpower.com/">GamerPower.com</a>. Powered by <a href="https://www.geoapify.com/">Geoapify</a>. Places from <a href="https://www.openstreetmap.org/copyright">OpenStreetMap</a> contributors. Distances are straight-line.</footer>
 </main>
 
 <script>
@@ -124,6 +137,60 @@ var CATS = [
   {id:"repair",  label:"Auto repair",c:"service.vehicle.repair"}
 ];
 
+// Free places nearby. "cond" narrows a category to entries the map data marks as free.
+var FREE_CATS = [
+  {id:"f-water",   label:"Water",       c:"amenity.drinking_water"},
+  {id:"f-toilet",  label:"Restroom",    c:"amenity.toilet"},
+  {id:"f-food",    label:"Food help",   c:"service.social_facility.food"},
+  {id:"f-give",    label:"Give boxes",  c:"amenity.give_box"},
+  {id:"f-wifi",    label:"Free Wi-Fi",  c:"catering,education.library", cond:"internet_access.free"},
+  {id:"f-library", label:"Library",     c:"education.library"},
+  {id:"f-park",    label:"Parks",       c:"leisure.park"},
+  {id:"f-play",    label:"Playground",  c:"leisure.playground"},
+  {id:"f-picnic",  label:"Picnic",      c:"leisure.picnic.picnic_site,leisure.picnic.picnic_table"},
+  {id:"f-view",    label:"Viewpoints",  c:"tourism.attraction.viewpoint"},
+  {id:"f-museum",  label:"Free museums",c:"entertainment.museum", cond:"no_fee"},
+  {id:"f-camp",    label:"Free camping",c:"camping.camp_site", cond:"no_fee"},
+  {id:"f-parking", label:"Free parking",c:"parking.cars", cond:"no_fee"},
+  {id:"f-shelter", label:"Shelter",     c:"service.social_facility.shelter"}
+];
+// Free things online. "gp" tabs load live giveaways from GamerPower; "links" tabs are fixed lists of well-known free sites.
+var ONLINE_CATS = [
+  {id:"o-games", label:"Games", gp:["game"], need:"Free store account needed to claim"},
+  {id:"o-loot",  label:"DLC & loot", gp:["dlc","loot"], need:"Needs the base game and a free account"},
+  {id:"o-books", label:"Books", links:[
+    ["Project Gutenberg","Over 70,000 public-domain ebooks","https://www.gutenberg.org/","No signup"],
+    ["Standard Ebooks","Carefully formatted public-domain classics","https://standardebooks.org/","No signup"],
+    ["LibriVox","Public-domain audiobooks read by volunteers","https://librivox.org/","No signup"],
+    ["Internet Archive","Books, movies, music and old software","https://archive.org/","No signup"],
+    ["Open Library","Borrow ebooks from the Internet Archive","https://openlibrary.org/","Free account"],
+    ["Libby","Ebooks and audiobooks from your public library","https://libbyapp.com/","Library card"]
+  ]},
+  {id:"o-courses", label:"Courses", links:[
+    ["Khan Academy","Math, science and more, kindergarten to college","https://www.khanacademy.org/","No signup"],
+    ["MIT OpenCourseWare","Materials from real MIT classes","https://ocw.mit.edu/","No signup"],
+    ["freeCodeCamp","Learn to code with projects","https://www.freecodecamp.org/","No signup"],
+    ["OpenStax","Free college textbooks","https://openstax.org/","No signup"],
+    ["Harvard CS50","Intro to computer science, full lectures","https://cs50.harvard.edu/x/","No signup"],
+    ["Crash Course","Video courses on dozens of subjects","https://thecrashcourse.com/","No signup"]
+  ]},
+  {id:"o-software", label:"Software", links:[
+    ["LibreOffice","Documents, spreadsheets and slides","https://www.libreoffice.org/","No signup"],
+    ["Blender","3D modeling, rigging and animation","https://www.blender.org/","No signup"],
+    ["GIMP","Photo and image editing","https://www.gimp.org/","No signup"],
+    ["Krita","Digital painting","https://krita.org/","No signup"],
+    ["Inkscape","Vector drawing","https://inkscape.org/","No signup"],
+    ["Audacity","Audio recording and editing","https://www.audacityteam.org/","No signup"],
+    ["OBS Studio","Screen recording and live streaming","https://obsproject.com/","No signup"],
+    ["VLC","Plays almost any video or audio file","https://www.videolan.org/vlc/","No signup"],
+    ["Godot","Game engine for 2D and 3D games","https://godotengine.org/","No signup"]
+  ]}
+];
+var MODES = {nearby:CATS, free:FREE_CATS, online:ONLINE_CATS};
+var MODE_LABELS = [["nearby","Nearby"],["free","Free nearby"],["online","Free online"]];
+var mode = "nearby";
+var locWaiting = false, locWhy = "";
+
 var here = null;          // {lat, lon, label}
 var current = CATS[0];
 var cache = {};           // category id -> {items, radius, capped}
@@ -148,16 +215,40 @@ function compass(lat1, lon1, lat2, lon2){
 }
 function fmtMi(d){ return d < 10 ? d.toFixed(1) : String(Math.round(d)); }
 
-/* ---------- tabs ---------- */
+/* ---------- modes and tabs ---------- */
+function drawModes(){
+  $("modes").innerHTML = MODE_LABELS.map(function(m){
+    return '<button type="button" role="tab" data-mode="'+m[0]+'" aria-selected="'+(m[0]===mode)+'">'+m[1]+'</button>';
+  }).join("");
+}
 function drawTabs(){
-  $("tabs").innerHTML = CATS.map(function(c){
+  $("tabs").innerHTML = MODES[mode].map(function(c){
     return '<button type="button" role="tab" data-id="'+c.id+'" aria-selected="'+(c===current)+'">'+esc(c.label)+'</button>';
   }).join("");
 }
+function savedTab(m){
+  var id = null;
+  try{ id = localStorage.getItem("nx-tab-" + m); }catch(_){}
+  return MODES[m].filter(function(c){ return c.id === id; })[0] || MODES[m][0];
+}
+function setMode(m, quiet){
+  mode = m;
+  current = savedTab(m);
+  try{ localStorage.setItem("nx-mode", m); }catch(_){}
+  $("uniq").hidden = m !== "nearby";
+  $("whererow").hidden = m === "online";
+  drawModes();
+  drawTabs();
+  if(!quiet) show();
+}
+$("modes").addEventListener("click", function(e){
+  var b = e.target.closest("button"); if(!b || b.dataset.mode === mode) return;
+  setMode(b.dataset.mode);
+});
 $("tabs").addEventListener("click", function(e){
   var b = e.target.closest("button"); if(!b) return;
-  current = CATS.filter(function(c){ return c.id === b.dataset.id; })[0];
-  try{ localStorage.setItem("nx-tab", current.id); }catch(_){}
+  current = MODES[mode].filter(function(c){ return c.id === b.dataset.id; })[0];
+  try{ localStorage.setItem("nx-tab-" + mode, current.id); }catch(_){}
   drawTabs();
   b = $("tabs").querySelector('[aria-selected="true"]');
   if(b && b.scrollIntoView) b.scrollIntoView({inline:"center", block:"nearest"});
@@ -166,11 +257,13 @@ $("tabs").addEventListener("click", function(e){
 
 /* ---------- location ---------- */
 function locate(){
-  ticket++;
+  if(mode !== "online") ticket++;
+  locWaiting = true;
   $("where").textContent = "Finding your location…";
-  $("out").innerHTML = '<div class="status"><span class="spin"></span>Waiting for GPS…</div>';
+  if(mode !== "online") $("out").innerHTML = '<div class="status"><span class="spin"></span>Waiting for GPS…</div>';
   if(!navigator.geolocation){ noLocation("This browser has no location support."); return; }
   navigator.geolocation.getCurrentPosition(function(p){
+    locWaiting = false;
     setHere(p.coords.latitude, p.coords.longitude, "GPS, accurate to about " + Math.round(p.coords.accuracy * 3.281) + " ft");
   }, function(err){
     var why = err.code === 1 ? "Location permission was denied. Allow it in the browser's site settings, then tap Try GPS again."
@@ -181,33 +274,50 @@ function locate(){
 }
 function setHere(lat, lon, label){
   here = {lat:lat, lon:lon, label:label};
-  cache = {};
+  Object.keys(cache).forEach(function(k){ if(k.indexOf("o-") !== 0) delete cache[k]; });   // keep online lists, drop place lists
   $("where").textContent = lat.toFixed(4) + ", " + lon.toFixed(4) + " · " + label;
   show();
 }
 function noLocation(why){
-  $("where").textContent = "Location not set";
+  locWaiting = false; locWhy = why;
+  $("where").textContent = here ? $("where").textContent : "Location not set";
+  if(mode !== "online") cityPanel("Could not get your location.", why, true);
+}
+// The panel for picking a place by name. Used when GPS fails and by the "Other city" button.
+function cityPanel(title, why, withRetry){
   $("out").innerHTML =
-    '<div class="panel"><p><b>Could not get your location.</b></p><p>'+esc(why)+'</p>'+
-    '<button class="big" type="button" id="retry">Try GPS again</button>'+
-    '<form id="manual"><input id="place" type="text" placeholder="Or type a city or ZIP" autocomplete="postal-code" aria-label="City or ZIP">'+
+    '<div class="panel"><p><b>'+esc(title)+'</b></p><p>'+esc(why)+'</p>'+
+    (withRetry ? '<button class="big" type="button" id="retry">Try GPS again</button>' : '')+
+    '<form id="manual"><input id="place" type="text" placeholder="City, town or ZIP" autocomplete="postal-code" aria-label="City, town or ZIP">'+
     '<button type="submit">Go</button></form></div>';
-  $("retry").addEventListener("click", locate);
+  if(withRetry) $("retry").addEventListener("click", locate);
   $("manual").addEventListener("submit", function(e){
     e.preventDefault();
     var q = $("place").value.trim(); if(!q) return;
+    var my = ++ticket;
     $("out").insertAdjacentHTML("afterbegin", '<div class="status"><span class="spin"></span>Looking up '+esc(q)+'…</div>');
-    fetch(API + "/v1/geocode/search?text=" + encodeURIComponent(q) + "&limit=1&lang=en&apiKey=" + KEY)
-      .then(function(r){ return r.json(); })
+    ask(API + "/v1/geocode/search?text=" + encodeURIComponent(q) + "&limit=1&lang=en&apiKey=" + KEY)
       .then(function(j){
+        if(my !== ticket) return;
         var p = j.features && j.features[0] && j.features[0].properties;
-        if(!p) throw new Error("none");
+        if(!p) return cityPanel("No match", 'Nothing found for "' + q + '". Check the spelling or try a ZIP code.', withRetry);
+        locWaiting = false;
         setHere(Number(p.lat), Number(p.lon), p.formatted || q);
-      })
-      .catch(function(){ noLocation('No match for "'+q+'". Check the spelling or try a ZIP code.'); });
+      }, function(e){
+        if(my === ticket) cityPanel("The lookup did not go through", "What happened: " + e.message + ".", withRetry);
+      });
   });
 }
-$("relocate").addEventListener("click", locate);
+$("relocate").addEventListener("click", function(){
+  if(mode === "online") setMode("nearby", true);
+  locate();
+});
+$("city").addEventListener("click", function(){
+  ticket++;
+  if(mode === "online") setMode("nearby", true);
+  cityPanel("Search another city", "Type a city, town or ZIP code to list places there. Tap Use GPS to come back to where you are.", false);
+  var box = $("place"); if(box && box.focus) box.focus();
+});
 
 /* ---------- chains ---------- */
 // Well-known US chains. A place is also treated as a chain when the map data carries a brand tag
@@ -254,6 +364,7 @@ function placesUrl(cat, offset){
   return API + "/v2/places?categories=" + cat.c +
     "&filter=circle:" + c + "," + RADIUS_M +
     "&bias=proximity:" + c +
+    (cat.cond ? "&conditions=" + cat.cond : "") +
     "&limit=" + PAGE + "&offset=" + offset + "&lang=en&apiKey=" + KEY;
 }
 // One request, given up on after WAIT_MS so a silent server cannot hang the app.
@@ -326,11 +437,12 @@ function reviewLinks(p){
 function draw(cat){
   var c = cache[cat.id];
   var far = c.items.length ? c.items[c.items.length - 1].d : 0;
-  var list = uniq ? uniqueOnly(c.items) : c.items;
+  var u = uniq && mode === "nearby";
+  var list = u ? uniqueOnly(c.items) : c.items;
   var scope = c.done ? 'within ' + MAX_MI + ' mi' : 'out to ' + fmtMi(far) + ' mi';
-  var h = '<div class="status"><span>' + (uniq
+  var h = '<div class="status"><span>' + (u
       ? list.length + ' unique ' + scope + ', closest first. Hiding ' + (c.items.length - list.length) + ' chains and repeats.'
-      : (c.done ? c.items.length + ' ' + scope : 'Nearest ' + c.items.length + ', ' + scope) + ', closest first') + '</span></div>';
+      : (c.done ? c.items.length + ' ' + scope : 'Nearest ' + c.items.length + ', ' + scope) + ', closest first') + '</span>' + (mode === "free" ? '<span>Listed as free or public in the map data. Confirm when you get there.</span>' : '') + '</div>';
   if(c.items.length && !list.length) h += '<div class="panel"><p>Every ' + esc(cat.label.toLowerCase()) + ' place found so far is a chain.' + (c.done ? '' : ' Try loading more below.') + '</p></div>';
   if(!c.items.length) h += '<div class="panel"><p>Nothing found for ' + esc(cat.label.toLowerCase()) + ' within ' + MAX_MI + ' miles.</p></div>';
   h += '<ul>' + list.map(function(p){
@@ -345,9 +457,62 @@ function draw(cat){
   if(m) m.addEventListener("click", function(){ search(cat, true); });
 }
 function show(){
-  if(!here) return;
+  if(mode === "online"){ showOnline(current); return; }
+  if(!here){
+    ticket++;
+    if(locWaiting) $("out").innerHTML = '<div class="status"><span class="spin"></span>Waiting for GPS…</div>';
+    else cityPanel("Could not get your location.", locWhy || "Tap Try GPS again, or type a place below.", true);
+    return;
+  }
   if(cache[current.id]){ ticket++; draw(current); }
   else search(current, false);
+}
+
+/* ---------- free online ---------- */
+function safeUrl(u){ return /^https:\/\//.test(String(u || "")) ? String(u) : ""; }
+function showOnline(cat){
+  if(cat.links){ drawLinks(cat); return; }
+  if(cache[cat.id]){ drawGames(cat); return; }
+  var my = ++ticket;
+  $("out").innerHTML = '<div class="status"><span class="spin"></span>Loading current giveaways…</div>';
+  Promise.all(cat.gp.map(function(t){
+    return ask("https://www.gamerpower.com/api/giveaways?type=" + t + "&sort-by=date");
+  })).then(function(parts){
+    if(my !== ticket) return;
+    var all = [];
+    parts.forEach(function(p){ if(Array.isArray(p)) all = all.concat(p); });
+    cache[cat.id] = all.filter(function(g){ return g && g.title && (!g.status || g.status === "Active") && safeUrl(g.open_giveaway_url || g.giveaway_url); });
+    drawGames(cat);
+  }).catch(function(e){
+    if(my !== ticket) return;
+    $("out").innerHTML = '<div class="panel"><p><b>The giveaway list did not load.</b></p><p>What happened: ' + esc(e.message) + '.</p>' +
+      '<p><a href="https://www.gamerpower.com/" target="_blank" rel="noopener">Open GamerPower in the browser instead</a></p>' +
+      '<button class="big" type="button" id="again">Try again</button></div>';
+    $("again").addEventListener("click", function(){ showOnline(cat); });
+  });
+}
+function drawGames(cat){
+  var list = cache[cat.id];
+  var h = '<div class="status"><span>' + list.length + (list.length === 1 ? ' live giveaway' : ' live giveaways') + ', newest first. ' + esc(cat.need) + '.</span></div>';
+  if(!list.length) h += '<div class="panel"><p>No giveaways are running in this group right now. Check back in a day or two.</p></div>';
+  h += '<ul>' + list.map(function(g){
+    var worth = g.worth && g.worth !== "N/A" ? "Normally " + g.worth : "";
+    var ends = g.end_date && g.end_date !== "N/A" ? "Ends " + String(g.end_date).slice(0, 10) : "No end date listed";
+    var sub = [g.platforms, worth, ends].filter(Boolean).join(" · ");
+    return '<li><a class="row" href="' + esc(safeUrl(g.open_giveaway_url || g.giveaway_url)) + '" target="_blank" rel="noopener">' +
+      '<div class="info"><div class="name">' + esc(g.title) + '</div><div class="sub">' + esc(sub) + '</div></div>' +
+      '<div class="dist"><b>$0</b><span>CLAIM</span></div></a></li>';
+  }).join("") + '</ul>';
+  $("out").innerHTML = h;
+}
+function drawLinks(cat){
+  ticket++;
+  $("out").innerHTML = '<div class="status"><span>Well-known free sites. The tag shows what you need to use each one.</span></div><ul>' +
+    cat.links.map(function(l){
+      return '<li><a class="row" href="' + esc(l[2]) + '" target="_blank" rel="noopener">' +
+        '<div class="info"><div class="name">' + esc(l[0]) + '</div><div class="sub">' + esc(l[1]) + '</div></div>' +
+        '<span class="tag' + (l[3] === "No signup" ? " ok" : "") + '">' + esc(l[3]) + '</span></a></li>';
+    }).join("") + '</ul>';
 }
 
 /* ---------- unique toggle ---------- */
@@ -363,13 +528,11 @@ $("uniq").addEventListener("click", function(){
 });
 
 /* ---------- start ---------- */
-try{
-  var saved = localStorage.getItem("nx-tab");
-  CATS.forEach(function(c){ if(c.id === saved) current = c; });
-}catch(_){}
 try{ if(localStorage.getItem("nx-uniq") === "1") setUniq(true); }catch(_){}
-drawTabs();
+var startMode = "nearby";
+try{ var sm = localStorage.getItem("nx-mode"); if(MODES[sm]) startMode = sm; }catch(_){}
 locate();
+setMode(startMode);
 </script>
 </body>
 </html>
